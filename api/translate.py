@@ -1,73 +1,34 @@
+import os, json, urllib.request
 from http.server import BaseHTTPRequestHandler
 
-from api._mimo import API_KEY, extract_message_content, parse_json_text, post_mimo, read_json_body, translation_prompt, write_json, write_no_content
-
+BACKEND = "https://studio-congratulationsyoyo-wawawa.api-inference.modelscope.net/chat"
 
 class handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
-        write_no_content(self)
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
 
     def do_POST(self):
-        if not API_KEY:
-            write_json(self, 500, {"error": "服务器未配置 XIAOMI_KEY"})
-            return
-
+        token = os.environ.get("MODELSCOPE_TOKEN", "")
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length)
+        req = urllib.request.Request(BACKEND, data=body, method="POST")
+        req.add_header("Content-Type", "application/json")
+        req.add_header("Authorization", f"Bearer {token}")
         try:
-            data = read_json_body(self)
-        except Exception:
-            write_json(self, 400, {"error": "无效的 JSON 请求体"})
-            return
-
-        target_lang = data.get("target_lang", "en")
-        messages = data.get("messages", [])
-        text_to_translate = data.get("text", "")
-
-        if messages:
-            translated_messages = []
-            for item in messages:
-                if not isinstance(item, dict):
-                    continue
-
-                original_text = item.get("content", "")
-                if not original_text:
-                    continue
-
-                payload_messages = [
-                    {"role": "system", "content": translation_prompt(target_lang)},
-                    {"role": "user", "content": original_text},
-                ]
-
-                try:
-                    status, text = post_mimo(payload_messages, temperature=0.2, max_tokens=800, timeout=30)
-                except Exception as e:
-                    write_json(self, 500, {"error": f"请求小米 API 失败: {str(e)}"})
-                    return
-
-                if not 200 <= status < 300:
-                    write_json(self, 500, {"error": "翻译失败", "detail": text})
-                    return
-
-                translated_messages.append({
-                    "role": item.get("role", "user"),
-                    "content": extract_message_content(parse_json_text(text)).strip(),
-                })
-
-            write_json(self, 200, {"translated_messages": translated_messages})
-            return
-
-        payload_messages = [
-            {"role": "system", "content": translation_prompt(target_lang)},
-            {"role": "user", "content": text_to_translate},
-        ]
-
-        try:
-            status, text = post_mimo(payload_messages, temperature=0.2, max_tokens=800, timeout=30)
+            with urllib.request.urlopen(req, timeout=120) as r:
+                data = r.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(data)
         except Exception as e:
-            write_json(self, 500, {"error": f"请求小米 API 失败: {str(e)}"})
-            return
-
-        if 200 <= status < 300:
-            write_json(self, 200, {"translated_text": extract_message_content(parse_json_text(text)).strip()})
-            return
-
-        write_json(self, 500, {"error": "翻译失败", "detail": text})
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(json.dumps({"answer": f"后端请求失败: {e}"}).encode())

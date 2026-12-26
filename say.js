@@ -505,38 +505,28 @@ async function sendChat(overrideText = null) {
     await waitForNextPaint();
 
     try {
-        // ✨ 修改 1：暗中在传给后端的额外参数中加上字数限制要求
-        // （前提是你的后端 server.py 能够接收并处理这些额外要求）
         const response = await postJsonWithFallback('/api/chat', {
-            history: chatHistory,
-            artifact_name: artifactName,
+            question: text,
             language: currentLang,
-            role: window.currentAiPersona, // 顺便把上一个问题提到的角色参数带上
-            system_instruction: "请严格扮演你的角色，并且每次回复的字数绝对不能超过50个字。不要输出任何标题、前缀、标签、括号说明或思考过程，直接给出角色对话内容。"
+            role: window.currentAiPersona,
+            history: chatHistory,
+            artifact_name: artifactName
         });
-
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-            throw new Error(data.detail || data.answer || `HTTP ${response.status}`);
+        const rawText = await response.text();
+        let data = {};
+        try {
+            data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+            throw new Error(rawText || `HTTP ${response.status}`);
         }
-
-        // ✨ 修改 2：清洗 AI 返回的奇怪前缀
-        let aiText = data.answer || "";
-        
-        // 暴力清除策略：如果模型输出了 【【Explanation】 这种字眼，直接把它和它后面的解释抹掉，
-        // 或者直接替换掉这个前缀。这里我们把开头可能存在的 【【Explanation】 以及相关的乱码直接删掉。
-        aiText = aiText.replace(/【【Explanation】[\s\S]*?(?:【【Answer】|【Answer】|答：|\]\])/gi, '');
-        aiText = aiText.replace(/【【Explanation】/gi, '');
-        aiText = aiText.replace(/^\s*【[^】]*】\s*/g, '');
-        aiText = aiText.replace(/^\s*(?:\[|［)[^\]\］]*(?:\]|］)\s*/g, '');
-        aiText = aiText.trim();
-
-        document.getElementById('temp-loading').remove();
-        chatHistory.push({ role: "assistant", content: aiText });
+        if (!response.ok) {
+            throw new Error(data.detail || data.error || rawText || `HTTP ${response.status}`);
+        }
+        const loadingElement = document.getElementById('temp-loading');
+        if (loadingElement) loadingElement.remove();
+        chatHistory.push({ role: 'assistant', content: data.answer || '' });
         saveHistoryToLocal();
         renderChat();
-        speak(aiText);
-
     } catch (error) {
         console.error('Chat error:', error);
         const loadingElement = document.getElementById('temp-loading');
@@ -562,30 +552,35 @@ async function translateChatHistory(targetLang) {
     historyDiv.scrollTop = historyDiv.scrollHeight;
 
     try {
-        const response = await postJsonWithFallback('/api/translate', {
-            messages: chatHistory,
-            target_lang: targetLang
-        });
-
-        const rawText = await response.text();
-        let data = {};
-        try {
-            data = rawText ? JSON.parse(rawText) : {};
-        } catch {
-            throw new Error(rawText || `HTTP ${response.status}`);
+        const BATCH = 3;
+        const translatedAll = [];
+        for (let i = 0; i < chatHistory.length; i += BATCH) {
+            const batch = chatHistory.slice(i, i + BATCH);
+            translatingDiv.innerText = `翻译中... ${Math.min(i + BATCH, chatHistory.length)}/${chatHistory.length}`;
+            const response = await postJsonWithFallback('/api/translate', {
+                messages: batch,
+                target_lang: targetLang
+            });
+            const rawText = await response.text();
+            let data = {};
+            try {
+                data = rawText ? JSON.parse(rawText) : {};
+            } catch {
+                throw new Error(rawText || `HTTP ${response.status}`);
+            }
+            if (!response.ok) {
+                throw new Error(data.detail || data.error || rawText || `HTTP ${response.status}`);
+            }
+            if (data.translated_messages && data.translated_messages.length > 0) {
+                translatedAll.push(...data.translated_messages);
+            } else {
+                translatedAll.push(...batch);
+            }
         }
-
-        if (!response.ok) {
-            throw new Error(data.detail || data.error || rawText || `HTTP ${response.status}`);
-        }
-
-        // 移除翻译提示
         const translatingMsg = document.getElementById('translating-msg');
         if (translatingMsg) translatingMsg.remove();
-
-        // 更新 chatHistory 为翻译后的版本
-        if (data.translated_messages && data.translated_messages.length > 0) {
-            chatHistory = data.translated_messages;
+        if (translatedAll.length > 0) {
+            chatHistory = translatedAll;
             saveHistoryToLocal();
             renderChat();
         }

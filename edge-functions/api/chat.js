@@ -59,6 +59,8 @@ export async function onRequestPost(context) {
         role: data.role || "storyteller",
         history: history.slice(-6),
         artifact_name: data.artifact_name || "皿方罍",
+        // 前端选的语言必须透传给后端，否则后端永远只回中文
+        language: data.language || "zh",
       }),
     });
   } catch (e) {

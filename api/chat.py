@@ -57,7 +57,9 @@ class handler(BaseHTTPRequestHandler):
         payload = json.dumps(
             {"question": question, "role": data.get("role", "storyteller"),
              "history": history[-6:],
-             "artifact_name": data.get("artifact_name", "皿方罍")},
+             "artifact_name": data.get("artifact_name", "皿方罍"),
+             # 前端选的语言必须透传给后端，否则后端永远只回中文
+             "language": data.get("language", "zh")},
             ensure_ascii=False,
         ).encode("utf-8")
         req = request.Request(

@@ -8,34 +8,18 @@ const API_BASE_URLS = (() => {
     if (window.location.protocol === 'file:' || window.location.origin === 'null') {
         return [LOCAL_BACKEND_URL];
     }
-    return [window.location.origin, LOCAL_BACKEND_URL];
+    return [window.location.origin];
 })();
 
 async function postJsonWithFallback(path, body) {
-    let lastError = null;
-
-    for (const baseUrl of API_BASE_URLS) {
-        try {
-            const response = await fetch(`${baseUrl}${path}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            });
-
-            if ([404, 405, 501].includes(response.status) && baseUrl !== LOCAL_BACKEND_URL) {
-                lastError = new Error(`HTTP ${response.status}`);
-                continue;
-            }
-
-            return response;
-        } catch (error) {
-            lastError = error;
-        }
-    }
-
-    throw lastError || new Error('请求失败');
+    const eo = new URLSearchParams(window.location.search).get('eo_token');
+    const url = API_BASE_URLS[0] + path + (eo ? '?eo_token=' + eo : '');
+    return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
 }
-
 function waitForNextPaint() {
     return new Promise(resolve => {
         requestAnimationFrame(() => {

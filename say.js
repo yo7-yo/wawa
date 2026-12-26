@@ -552,35 +552,57 @@ async function translateChatHistory(targetLang) {
     historyDiv.scrollTop = historyDiv.scrollHeight;
 
     try {
-        const BATCH = 3;
+        const BATCH = 2;
+        const LIMIT = 5; // 只翻译前 5 条，避免长记录超时
+        const total = Math.min(LIMIT, chatHistory.length);
         const translatedAll = [];
-        for (let i = 0; i < chatHistory.length; i += BATCH) {
+        for (let i = 0; i < total; i += BATCH) {
             const batch = chatHistory.slice(i, i + BATCH);
-            translatingDiv.innerText = `翻译中... ${Math.min(i + BATCH, chatHistory.length)}/${chatHistory.length}`;
-            const response = await postJsonWithFallback('/api/translate', {
-                messages: batch,
-                target_lang: targetLang
-            });
-            const rawText = await response.text();
-            let data = {};
-            try {
-                data = rawText ? JSON.parse(rawText) : {};
-            } catch {
-                throw new Error(rawText || `HTTP ${response.status}`);
+            translatingDiv.innerText = `翻译中... ${Math.min(i + BATCH, total)}/${total}`;
+            let done = false;
+            for (let attempt = 0; attempt < 2 && !done; attempt++) {
+                try {
+                    const response = await postJsonWithFallback('/api/translate', {
+                        messages: batch,
+                        target_lang: targetLang
+                    });
+                    const rawText = await response.text();
+                    let data = {};
+                    try {
+                        data = rawText ? JSON.parse(rawText) : {};
+                    } catch {
+                        throw new Error(rawText || `HTTP ${response.status}`);
+                    }
+                    if (!response.ok) {
+                        throw new Error(data.detail || data.error || rawText || `HTTP ${response.status}`);
+                    }
+                    if (data.translated_messages && data.translated_messages.length > 0) {
+                        translatedAll.push(...data.translated_messages);
+                    } else {
+                        translatedAll.push(...batch);
+                    }
+                    done = true;
+                } catch (batchError) {
+                    console.error('Batch translation error:', batchError);
+                    if (attempt === 1) {
+                        translatedAll.push(...batch);
+                    }
+                }
             }
-            if (!response.ok) {
-                throw new Error(data.detail || data.error || rawText || `HTTP ${response.status}`);
-            }
-            if (data.translated_messages && data.translated_messages.length > 0) {
-                translatedAll.push(...data.translated_messages);
-            } else {
-                translatedAll.push(...batch);
-            }
+            chatHistory = translatedAll.concat(chatHistory.slice(i + BATCH));
+            saveHistoryToLocal();
+            renderChat();
+            const progressDiv = document.createElement('div');
+            progressDiv.className = 'message system-msg';
+            progressDiv.id = 'translating-msg';
+            progressDiv.innerText = `翻译中... ${Math.min(i + BATCH, total)}/${total}`;
+            historyDiv.appendChild(progressDiv);
         }
+        chatHistory = translatedAll.concat(chatHistory.slice(total));
         const translatingMsg = document.getElementById('translating-msg');
         if (translatingMsg) translatingMsg.remove();
         if (translatedAll.length > 0) {
-            chatHistory = translatedAll;
+            chatHistory = translatedAll.concat(chatHistory.slice(total));
             saveHistoryToLocal();
             renderChat();
         }
